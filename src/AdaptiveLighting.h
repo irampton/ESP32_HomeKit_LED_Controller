@@ -66,14 +66,23 @@ private:
     uint32_t transitionReceivedMs = 0;
     uint32_t lastUpdateMs = 0;
     uint32_t lastNotifyMs = 0;
+    uint64_t transitionReceiptUnixMs = 0;
     bool active = false;
     bool writeResponsePending = false;
+    bool restorePending = false;
+    bool timeSyncStarted = false;
 
     void buildSupportedConfiguration();
-    bool parseTransitionUpdate( const TLV8 &request );
+    bool parseTransitionUpdate( const TLV8 &request,
+                                uint32_t initialElapsedMs = 0,
+                                bool persist = true );
     void setControlResponse( uint8_t responseTag, bool activationResponse = false );
     void setCurrentStatus();
     void applyCurrentTemperature( bool notifyHomeKit );
+    void saveSchedule();
+    void loadSchedule();
+    void clearSavedSchedule();
+    void finishPendingRestore();
 };
 
 #endif

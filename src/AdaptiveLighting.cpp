@@ -3,11 +3,55 @@
 
 #include <algorithm>
 #include <cstring>
+#include <Preferences.h>
+#include <WiFi.h>
+#include <sys/time.h>
+#include <time.h>
 
 namespace {
 
 constexpr uint8_t TAG_READ_TRANSITION = 0x01;
 constexpr uint8_t TAG_UPDATE_TRANSITION = 0x02;
+constexpr char NVS_NAMESPACE[] = "CHAR";
+constexpr char NVS_KEY[] = "ADAPT_SCHED";
+constexpr uint32_t PERSISTENCE_MAGIC = 0x41514C54;    // "AQLT"
+constexpr uint16_t PERSISTENCE_VERSION = 1;
+constexpr uint64_t APPLE_TO_UNIX_EPOCH_MS = 978307200000ULL;
+constexpr uint64_t MIN_VALID_UNIX_MS = 1704067200000ULL;    // 2024-01-01
+constexpr uint64_t MAX_SCHEDULE_AGE_MS = 36ULL * 60 * 60 * 1000;
+
+struct __attribute__((packed)) PersistedScheduleHeader {
+    uint32_t magic;
+    uint16_t version;
+    uint16_t headerSize;
+    uint64_t receiptUnixMs;
+    uint32_t configurationSize;
+    uint32_t checksum;
+};
+
+uint32_t checksum( const uint8_t *data, size_t length, uint64_t receiptUnixMs ) {
+    uint32_t value = 2166136261U;
+    for( size_t i = 0; i < length; ++i ) {
+        value = ( value ^ data[i] ) * 16777619U;
+    }
+    value = ( value ^ static_cast<uint32_t>( receiptUnixMs )) * 16777619U;
+    return ( value ^ static_cast<uint32_t>( receiptUnixMs >> 32 )) * 16777619U;
+}
+
+uint64_t unixTimeMs() {
+    timeval now{};
+    gettimeofday( &now, nullptr );
+    return static_cast<uint64_t>( now.tv_sec ) * 1000ULL + now.tv_usec / 1000ULL;
+}
+
+uint64_t readUInt64LE( const std::vector<uint8_t> &bytes ) {
+    uint64_t value = 0;
+    const size_t length = std::min( bytes.size(), sizeof( value ));
+    for( size_t i = 0; i < length; ++i ) {
+        value |= static_cast<uint64_t>( bytes[i] ) << ( i * 8 );
+    }
+    return value;
+}
 
 uint32_t readUInt( const TLV8 &tlv, uint8_t tag, uint32_t fallback = 0 ) {
     auto item = tlv.find( tag );
@@ -50,6 +94,7 @@ AdaptiveLightingController::AdaptiveLightingController( SpanCharacteristic *brig
     transitionControl = new Characteristic::CharacteristicValueTransitionControl();
     activeTransitionCount = new Characteristic::CharacteristicValueActiveTransitionCount( 0 );
     buildSupportedConfiguration();
+    loadSchedule();
 }
 
 SpanCharacteristic *AdaptiveLightingController::transitionControlCharacteristic() const {
@@ -97,7 +142,9 @@ bool AdaptiveLightingController::handleTransitionControlWrite() {
     return false;
 }
 
-bool AdaptiveLightingController::parseTransitionUpdate( const TLV8 &request ) {
+bool AdaptiveLightingController::parseTransitionUpdate( const TLV8 &request,
+                                                        uint32_t initialElapsedMs,
+                                                        bool persist ) {
     TLV8 update;
     TLV8 configuration;
     if( !unpackItem( request, TAG_UPDATE_TRANSITION, update ) ||
@@ -178,12 +225,32 @@ bool AdaptiveLightingController::parseTransitionUpdate( const TLV8 &request ) {
         return false;
     }
 
-    transitionReceivedMs = millis();
+    if( persist ) {
+        restorePending = false;
+
+        // Home's transition start is an Apple-epoch timestamp.  It provides a
+        // useful initial wall clock on installations that have not yet synced
+        // time independently.
+        if( unixTimeMs() < MIN_VALID_UNIX_MS && transitionStart.size() == 8 ) {
+            const uint64_t unixMs = readUInt64LE( transitionStart ) + APPLE_TO_UNIX_EPOCH_MS;
+            timeval homeTime{
+                static_cast<time_t>( unixMs / 1000ULL ),
+                static_cast<suseconds_t>(( unixMs % 1000ULL ) * 1000ULL ),
+            };
+            settimeofday( &homeTime, nullptr );
+        }
+        transitionReceiptUnixMs = unixTimeMs();
+    }
+
+    transitionReceivedMs = millis() - initialElapsedMs;
     lastUpdateMs = transitionReceivedMs - updateIntervalMs;
     lastNotifyMs = transitionReceivedMs;
     active = true;
     activeTransitionCount->setVal( 1 );
     applyCurrentTemperature( false );
+    if( persist ) {
+        saveSchedule();
+    }
     LOG0( "Adaptive Lighting: enabled with %u curve points\n",
           static_cast<unsigned>( curve.size()));
     return true;
@@ -251,6 +318,9 @@ void AdaptiveLightingController::disable() {
     transitionId.clear();
     transitionStart.clear();
     transitionId3.clear();
+    restorePending = false;
+    transitionReceiptUnixMs = 0;
+    clearSavedSchedule();
 }
 
 void AdaptiveLightingController::brightnessChanged() {
@@ -263,6 +333,10 @@ void AdaptiveLightingController::loop() {
     if( writeResponsePending ) {
         writeResponsePending = false;
         setCurrentStatus();
+    }
+
+    if( restorePending ) {
+        finishPendingRestore();
     }
 
     if( !active || millis() - lastUpdateMs < updateIntervalMs ) {
@@ -333,4 +407,119 @@ void AdaptiveLightingController::applyCurrentTemperature( bool notifyHomeKit ) {
 
     colorTemperature->setVal( mired, notifyHomeKit );
     ledController->setColorTemperature( 1000000 / mired );
+}
+
+void AdaptiveLightingController::saveSchedule() {
+    if( activeConfiguration.empty() || transitionReceiptUnixMs < MIN_VALID_UNIX_MS ) {
+        LOG0( "Adaptive Lighting: schedule active but wall clock is unavailable; not persisted\n" );
+        return;
+    }
+
+    PersistedScheduleHeader header{
+        PERSISTENCE_MAGIC,
+        PERSISTENCE_VERSION,
+        sizeof( PersistedScheduleHeader ),
+        transitionReceiptUnixMs,
+        static_cast<uint32_t>( activeConfiguration.size()),
+        checksum( activeConfiguration.data(), activeConfiguration.size(), transitionReceiptUnixMs ),
+    };
+
+    std::vector<uint8_t> record( sizeof( header ) + activeConfiguration.size());
+    memcpy( record.data(), &header, sizeof( header ));
+    memcpy( record.data() + sizeof( header ), activeConfiguration.data(), activeConfiguration.size());
+
+    Preferences preferences;
+    if( preferences.begin( NVS_NAMESPACE, false ) &&
+        preferences.putBytes( NVS_KEY, record.data(), record.size()) == record.size()) {
+        LOG0( "Adaptive Lighting: saved schedule (%u bytes)\n",
+              static_cast<unsigned>( activeConfiguration.size()));
+    } else {
+        LOG0( "Adaptive Lighting: failed to save schedule\n" );
+    }
+    preferences.end();
+}
+
+void AdaptiveLightingController::loadSchedule() {
+    Preferences preferences;
+    if( !preferences.begin( NVS_NAMESPACE, true )) {
+        return;
+    }
+
+    const size_t recordSize = preferences.getBytesLength( NVS_KEY );
+    if( recordSize < sizeof( PersistedScheduleHeader )) {
+        preferences.end();
+        return;
+    }
+
+    std::vector<uint8_t> record( recordSize );
+    const size_t bytesRead = preferences.getBytes( NVS_KEY, record.data(), record.size());
+    preferences.end();
+
+    PersistedScheduleHeader header{};
+    memcpy( &header, record.data(), sizeof( header ));
+    const uint8_t *configuration = record.data() + sizeof( header );
+    const bool valid = bytesRead == recordSize &&
+                       header.magic == PERSISTENCE_MAGIC &&
+                       header.version == PERSISTENCE_VERSION &&
+                       header.headerSize == sizeof( PersistedScheduleHeader ) &&
+                       header.configurationSize == recordSize - sizeof( PersistedScheduleHeader ) &&
+                       header.receiptUnixMs >= MIN_VALID_UNIX_MS &&
+                       header.checksum == checksum( configuration,
+                                                    header.configurationSize,
+                                                    header.receiptUnixMs );
+    if( !valid ) {
+        LOG0( "Adaptive Lighting: discarded invalid saved schedule\n" );
+        clearSavedSchedule();
+        return;
+    }
+
+    transitionReceiptUnixMs = header.receiptUnixMs;
+
+    TLV8 update;
+    update.add( 0x01, header.configurationSize, configuration );
+    TLV8 request;
+    request.add( TAG_UPDATE_TRANSITION, update );
+    if( !parseTransitionUpdate( request, 0, false )) {
+        LOG0( "Adaptive Lighting: discarded unreadable saved schedule\n" );
+        clearSavedSchedule();
+        return;
+    }
+
+    restorePending = true;
+    LOG0( "Adaptive Lighting: loaded saved schedule; waiting for wall clock\n" );
+}
+
+void AdaptiveLightingController::finishPendingRestore() {
+    const uint64_t now = unixTimeMs();
+    if( now < MIN_VALID_UNIX_MS ) {
+        if( !timeSyncStarted && WiFi.status() == WL_CONNECTED ) {
+            configTime( 0, 0, "time.apple.com", "pool.ntp.org" );
+            timeSyncStarted = true;
+            LOG0( "Adaptive Lighting: started wall-clock synchronization\n" );
+        }
+        return;
+    }
+
+    if( now < transitionReceiptUnixMs || now - transitionReceiptUnixMs > MAX_SCHEDULE_AGE_MS ) {
+        LOG0( "Adaptive Lighting: saved schedule has expired\n" );
+        disable();
+        return;
+    }
+
+    const uint64_t elapsed = now - transitionReceiptUnixMs;
+    transitionReceivedMs = millis() - static_cast<uint32_t>( elapsed );
+    lastUpdateMs = millis() - updateIntervalMs;
+    lastNotifyMs = millis();
+    restorePending = false;
+    applyCurrentTemperature( false );
+    setCurrentStatus();
+    LOG0( "Adaptive Lighting: resumed saved schedule at %llu ms\n", elapsed );
+}
+
+void AdaptiveLightingController::clearSavedSchedule() {
+    Preferences preferences;
+    if( preferences.begin( NVS_NAMESPACE, false )) {
+        preferences.remove( NVS_KEY );
+    }
+    preferences.end();
 }
