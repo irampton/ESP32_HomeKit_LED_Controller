@@ -4,8 +4,8 @@
 #include <Arduino.h>
 
 // Define PWM properties
-#define PWM_FREQ 20000                                               // PWM frequency in Hz
-#define PWM_RESOLUTION 10                                           // PWM resolution in bits
+#define PWM_FREQ 19000                                              // PWM frequency in Hz
+#define PWM_RESOLUTION 11                                           // PWM resolution in bits
 #define MAX_DUTY_CYCLE (( 1 << PWM_RESOLUTION ) - 1)                // Maximum duty cycle
 #define MAX_BRIGHTNESS 100                                          // Logical brightness percentage
 #define BRIGHTNESS_CURVE_DIVISOR 4.6416f                            // Makes 100% input approximately 100% duty
@@ -20,11 +20,11 @@ private:
     int pwmP1_C;
     int pwmP2_W;
     int pwmP2_C;
-    int currentBrightness;    // Brightness as a logical percentage (0-100)
+    float currentBrightness;  // Brightness as a logical percentage (0-100)
     int currentTempK;         // Current color temperature (3000-6000)
-    int startBrightness;
+    float startBrightness;
     int startTempK;
-    int targetBrightness;
+    float targetBrightness;
     int targetTempK;
     unsigned long fadeStartMs;
     bool fadeActive;
@@ -32,7 +32,7 @@ private:
     // Set PWM values based on current brightness and temperature
     void setPWM();
 
-    void beginFade( int newBrightness, int newTempK );
+    void beginFade( float newBrightness, int newTempK );
 
 public:
     LEDController( int pin_W, int pin_C );
@@ -42,7 +42,7 @@ public:
 
     // Set brightness and color immediately, bypassing the normal fade.  This is
     // used by the HomeKit Identify sequence so its flashes remain distinct.
-    void setImmediateBrightnessAndColor( int brightness, int tempK );
+    void setImmediateBrightnessAndColor( float brightness, int tempK );
 
     // Change the brightness
     void setBrightness( float brightness );
@@ -54,7 +54,7 @@ public:
     void updateFade();
 
     // Get the current brightness and color temperature
-    int getCurrentBrightness();
+    float getCurrentBrightness();
 
     int getCurrentColorTemperature();
 };

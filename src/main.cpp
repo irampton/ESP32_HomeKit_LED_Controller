@@ -87,7 +87,7 @@ struct Light : Service::LightBulb {
 
 struct IdentifyLight : Service::AccessoryInformation {
     LEDController *ledController;
-    int savedBrightness = 0;
+    float savedBrightness = 0;
     int savedTemperature = TEMP_MIN;
     uint32_t nextChangeMs = 0;
     uint8_t step = 0;

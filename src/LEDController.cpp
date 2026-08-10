@@ -6,6 +6,7 @@ LEDController::LEDController( int pin_W, int pin_C ) {
     pwmP1_C = pin_C;
 
     // Initialize PWM pins
+    ledcSetClockSource(LEDC_USE_APB_CLK);
     ledcAttach( pwmP1_W, PWM_FREQ, PWM_RESOLUTION );
     ledcAttach( pwmP1_C, PWM_FREQ, PWM_RESOLUTION );
 
@@ -35,7 +36,7 @@ void LEDController::setPWM() {
     float ratio_W = 1.0f - tempRatio;    // 3000K
     float ratio_C = tempRatio;           // 6000K
 
-    auto pwmForChannel = []( int brightness, float channelRatio ) {
+    auto pwmForChannel = []( float brightness, float channelRatio ) {
         if( brightness <= 0 || channelRatio <= 0.0f ) {
             return 0;
         }
@@ -59,12 +60,12 @@ void LEDController::setPWM() {
 }
 
 void LEDController::setBrightnessAndColor( float brightness, int tempK ) {
-    int targetBrightness = constrain((int) ( brightness * MAX_BRIGHTNESS / 100.0 ), 0, MAX_BRIGHTNESS );
+    float targetBrightness = constrain( brightness * MAX_BRIGHTNESS / 100.0f, 0.0f, (float) MAX_BRIGHTNESS );
     beginFade( targetBrightness, tempK );
 }
 
-void LEDController::setImmediateBrightnessAndColor( int brightness, int tempK ) {
-    currentBrightness = constrain( brightness, 0, MAX_BRIGHTNESS );
+void LEDController::setImmediateBrightnessAndColor( float brightness, int tempK ) {
+    currentBrightness = constrain( brightness, 0.0f, (float) MAX_BRIGHTNESS );
     currentTempK = constrain( tempK, TEMP_MIN, TEMP_MAX );
     startBrightness = currentBrightness;
     startTempK = currentTempK;
@@ -75,7 +76,7 @@ void LEDController::setImmediateBrightnessAndColor( int brightness, int tempK ) 
 }
 
 void LEDController::setBrightness( float brightness ) {
-    int targetBrightness = constrain((int) ( brightness * MAX_BRIGHTNESS / 100.0 ), 0, MAX_BRIGHTNESS );
+    float targetBrightness = constrain( brightness * MAX_BRIGHTNESS / 100.0f, 0.0f, (float) MAX_BRIGHTNESS );
     beginFade( targetBrightness, targetTempK );
 }
 
@@ -83,8 +84,8 @@ void LEDController::setColorTemperature( int tempK ) {
     beginFade( targetBrightness, tempK );
 }
 
-void LEDController::beginFade( int newBrightness, int newTempK ) {
-    newBrightness = constrain( newBrightness, 0, MAX_BRIGHTNESS );
+void LEDController::beginFade( float newBrightness, int newTempK ) {
+    newBrightness = constrain( newBrightness, 0.0f, (float) MAX_BRIGHTNESS );
     newTempK = constrain( newTempK, TEMP_MIN, TEMP_MAX );
 
     updateFade();    // Ensure we start from the latest state
@@ -135,7 +136,7 @@ void LEDController::updateFade() {
     }
 }
 
-int LEDController::getCurrentBrightness() {
+float LEDController::getCurrentBrightness() {
     return currentBrightness;
 }
 
