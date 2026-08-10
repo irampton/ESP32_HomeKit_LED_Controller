@@ -63,6 +63,17 @@ void LEDController::setBrightnessAndColor( float brightness, int tempK ) {
     beginFade( targetBrightness, tempK );
 }
 
+void LEDController::setImmediateBrightnessAndColor( int brightness, int tempK ) {
+    currentBrightness = constrain( brightness, 0, MAX_BRIGHTNESS );
+    currentTempK = constrain( tempK, TEMP_MIN, TEMP_MAX );
+    startBrightness = currentBrightness;
+    startTempK = currentTempK;
+    targetBrightness = currentBrightness;
+    targetTempK = currentTempK;
+    fadeActive = false;
+    setPWM();
+}
+
 void LEDController::setBrightness( float brightness ) {
     int targetBrightness = constrain((int) ( brightness * MAX_BRIGHTNESS / 100.0 ), 0, MAX_BRIGHTNESS );
     beginFade( targetBrightness, targetTempK );

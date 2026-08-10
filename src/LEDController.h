@@ -9,7 +9,7 @@
 #define MAX_DUTY_CYCLE (( 1 << PWM_RESOLUTION ) - 1)                // Maximum duty cycle
 #define MAX_BRIGHTNESS 100                                          // Logical brightness percentage
 #define BRIGHTNESS_CURVE_DIVISOR 4.6416f                            // Makes 100% input approximately 100% duty
-#define TEMP_MIN 2800                                               // Minimum color temperature (3000K)
+#define TEMP_MIN 2800                                               // Minimum color temperature (2800K)
 #define TEMP_MAX 6000                                               // Maximum color temperature (6000K)
 #define FADE_DURATION_MS 400                                        // Fade duration for brightness/temp transitions
 
@@ -39,6 +39,10 @@ public:
 
     // Set brightness and color temperature
     void setBrightnessAndColor( float brightness, int tempK );
+
+    // Set brightness and color immediately, bypassing the normal fade.  This is
+    // used by the HomeKit Identify sequence so its flashes remain distinct.
+    void setImmediateBrightnessAndColor( int brightness, int tempK );
 
     // Change the brightness
     void setBrightness( float brightness );
