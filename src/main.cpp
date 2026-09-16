@@ -1,12 +1,12 @@
 #include <Arduino.h>
 #include <driver/gpio.h>
+#include <HomeSpan.h>
 
-#include "AdaptiveLighting.h"
 #include "LEDController.h"
 
 namespace {
 
-constexpr char DEVICE_NAME[] = "Aqanta Light";
+constexpr char DEVICE_NAME[] = "Aqanta Light 7";
 
 // The installed fixture's channel orientation is the inverse of the original
 // W/C labels.  Keeping these assignments preserves its observed HomeKit
@@ -46,7 +46,6 @@ struct Light : Service::LightBulb {
     SpanCharacteristic *on;
     SpanCharacteristic *level;
     SpanCharacteristic *temp;
-    AdaptiveLightingController *adaptiveLighting;
 
 
     Light( LEDController *controller ) : Service::LightBulb(), ledController( controller ) {
@@ -55,20 +54,9 @@ struct Light : Service::LightBulb {
         temp = new Characteristic::ColorTemperature( 200 );
         temp->setRange( COLOR_TEMP_MIN_MIRED, COLOR_TEMP_MAX_MIRED, 1 );
         new Characteristic::ConfiguredName( DEVICE_NAME );
-        adaptiveLighting = new AdaptiveLightingController( level, temp, ledController );
     }
 
-    boolean update() {
-        if( adaptiveLighting->transitionControlCharacteristic()->updated()) {
-            return adaptiveLighting->handleTransitionControlWrite();
-        }
-
-        if( temp->updated()) {
-            adaptiveLighting->disable();
-        } else if( level->updated()) {
-            adaptiveLighting->brightnessChanged();
-        }
-
+    boolean update() override {
         if( on->getNewVal()) {
             ledController->setBrightnessAndColor( level->getNewVal(), 1000000 / temp->getNewVal());
         } else {
@@ -78,11 +66,6 @@ struct Light : Service::LightBulb {
         return ( true );
 
     }
-
-    void loop() override {
-        adaptiveLighting->loop();
-    }
-
 };
 
 struct IdentifyLight : Service::AccessoryInformation {
@@ -98,7 +81,7 @@ struct IdentifyLight : Service::AccessoryInformation {
         new Characteristic::Identify();
         new Characteristic::Name( DEVICE_NAME );
         new Characteristic::Manufacturer( "Aqanta" );
-        new Characteristic::SerialNumber( "AQ05A" );
+        new Characteristic::SerialNumber( "AQ05B" );
         new Characteristic::Model( "Test Light Controller" );
         new Characteristic::FirmwareRevision( "1.0.0" );
     }

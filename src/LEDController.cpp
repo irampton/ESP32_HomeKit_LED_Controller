@@ -136,10 +136,10 @@ void LEDController::updateFade() {
     }
 }
 
-float LEDController::getCurrentBrightness() {
+float LEDController::getCurrentBrightness() const {
     return currentBrightness;
 }
 
-int LEDController::getCurrentColorTemperature() {
+int LEDController::getCurrentColorTemperature() const {
     return currentTempK;
 }

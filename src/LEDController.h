@@ -54,9 +54,9 @@ public:
     void updateFade();
 
     // Get the current brightness and color temperature
-    float getCurrentBrightness();
+    float getCurrentBrightness() const;
 
-    int getCurrentColorTemperature();
+    int getCurrentColorTemperature() const;
 };
 
 #endif
